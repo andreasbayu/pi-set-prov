@@ -15,7 +15,7 @@ class Catalog(BaseHTTPRequestHandler):
         ok = self.headers.get('Authorization') == 'Bearer test-new'
         self.send_response(200 if ok else 401)
         self.end_headers()
-        self.wfile.write(b'{"data":[{"id":"three"}]}')
+        self.wfile.write(b'{"data":[{"id":"three"},{"id":"four"}]}')
 
     def log_message(self, *args):
         pass
@@ -79,8 +79,18 @@ export default function(pi) {
         assert rpc('get_session_stats')[0]['contextUsage']['contextWindow'] == 64000
         assert rpc('get_state')[0]['model']['maxTokens'] == 8000
         assert 'rotated' in rpc('prompt', message='/rotate-fixture')[1]
-        assert '1 added' in rpc('prompt', message='/set-prov local-test reload')[1]
+        config = agent / 'models.json'
+        cache = agent / 'set-prov/catalog.json'
+        before = config.read_bytes()
+        assert 'Usage:' in rpc('prompt', message='/set-prov local-test reload --typo')[1]
+        preview = rpc('prompt', message='/set-prov local-test reload --preview')[1]
+        assert '2 to add' in preview and '2 configured but not listed' in preview
+        assert config.read_bytes() == before and not cache.exists()
+        assert 'Cached 2 models' in rpc('prompt', message='/set-prov local-test reload --catalog-only')[1]
+        assert config.read_bytes() == before and cache.exists()
         assert 'Active model:' in rpc('prompt', message='/set-model local-test/three')[1]
+        assert {m['id'] for m in json.loads(config.read_text())['providers']['local-test']['models']} == {'one', 'two', 'three'}
+        assert '1 added' in rpc('prompt', message='/set-prov local-test reload')[1]
         assert 'Switch to another provider' in rpc('prompt', message='/set-prov local-test delete --yes')[1]
     finally:
         proc.terminate()

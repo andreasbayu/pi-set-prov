@@ -63,7 +63,11 @@ export interface PiModelApi {
   setModel(model: unknown): boolean | Promise<boolean>;
 }
 
+export type ReloadMode = "merge" | "preview" | "catalog";
+
 export interface ReloadResult {
+  missing: number;
+  newIds: string[];
   providerId: string;
   endpoint: string;
   fetchedAt: string;
@@ -175,6 +179,7 @@ export async function reloadProviderModels(
   ctx: ActionContext,
   pi: PiModelApi | undefined,
   providerId: string,
+  mode: ReloadMode = "merge",
 ): Promise<ReloadResult> {
   const initialModels = loadModelsFile();
   const providerConfig = initialModels.providers?.[providerId];
@@ -204,33 +209,41 @@ export async function reloadProviderModels(
       baseUrl,
       models: discovered.models,
     };
-    catalog.providers[providerId] = catalogEntry;
-    saveCatalogFile(catalog);
+    if (mode !== "preview") {
+      catalog.providers[providerId] = catalogEntry;
+      saveCatalogFile(catalog);
+    }
 
     const models = loadModelsFile();
     const state = loadState();
     const provider = models.providers?.[providerId];
     let added = 0;
+    let missing = 0;
+    const newIds: string[] = [];
     let limitsUpdated = 0;
     let totalConfigured = 0;
     let modelsChanged = false;
 
-    if (provider) {
+    if (provider && mode !== "catalog") {
       const defaults = getProviderDefaults(state, providerId);
       const list = providerModels(provider);
       const byId = new Map(list.map((model) => [model.id, model]));
+      const matched = new Set<string>();
       for (const catalogModel of discovered.models) {
         const existing = byId.get(catalogModel.id);
         if (existing) {
+          matched.add(existing.id);
           if (updateModelLimitsFromCatalog(existing, catalogModel)) limitsUpdated++;
         } else {
           const entry = catalogModelToEntry(catalogModel, defaults);
           list.push(entry);
           byId.set(entry.id, entry);
           added++;
+          if (newIds.length < 8) newIds.push(entry.id);
         }
       }
-      if (added > 0 || limitsUpdated > 0) {
+      missing = list.length - added - matched.size;
+      if (mode === "merge" && (added > 0 || limitsUpdated > 0)) {
         modelsChanged = true;
         saveModelsFile(models);
       }
@@ -242,6 +255,8 @@ export async function reloadProviderModels(
       endpoint: discovered.endpoint,
       fetchedAt,
       catalogCount: discovered.models.length,
+      missing,
+      newIds,
       added,
       limitsUpdated,
       totalConfigured,
@@ -251,7 +266,7 @@ export async function reloadProviderModels(
   });
 
   if (result.modelsChanged) await refreshRegistry(ctx, providerId);
-  await refreshActiveSessionModel(ctx, pi, providerId);
+  if (mode === "merge") await refreshActiveSessionModel(ctx, pi, providerId);
   invalidateModelIndex();
   const { modelsChanged: _changed, ...publicResult } = result;
   return publicResult;

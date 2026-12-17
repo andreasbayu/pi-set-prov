@@ -104,10 +104,15 @@ function providerCompletions(prefix: string): AutocompleteItem[] | null {
 
   const providerToken = spaceMatch[1];
   const rest = spaceMatch[3];
-  if (/\s/.test(rest)) return null;
   if (providerToken.toLowerCase() === "add") return null;
   const providerId = resolveProviderId(providerToken);
   if (!providerId) return null;
+  const flag = /^reload\s+(\S*)$/i.exec(rest);
+  if (flag) {
+    const options = ["--preview", "--catalog-only"].filter(option => option.startsWith(flag[1]));
+    return options.length ? options.map(option => ({ value: `${providerId} reload ${option}`, label: option })) : null;
+  }
+  if (/\s/.test(rest)) return null;
   const token = rest.toLowerCase();
   const items: AutocompleteItem[] = [];
   for (const subcommand of PROVIDER_SUBCOMMANDS) {
@@ -317,7 +322,13 @@ export default function setProvExtension(pi: ExtensionAPI): void {
       }
 
       if (action === "reload") {
-        await runReloadProvider(screen, providerId, pi);
+        const flag = tokens[2];
+        if (tokens.length > 3 || (flag && flag !== "--preview" && flag !== "--catalog-only")) {
+          ctx.ui.notify(`Usage: /set-prov ${providerId} reload [--preview | --catalog-only]`, "warning");
+          return;
+        }
+        const mode = flag === "--preview" ? "preview" : flag === "--catalog-only" ? "catalog" : "merge";
+        await runReloadProvider(screen, providerId, pi, mode);
         return;
       }
 

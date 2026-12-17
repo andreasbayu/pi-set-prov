@@ -11,6 +11,7 @@ import {
   activeProviderFromContext,
   providerSummary,
   reloadProviderModels,
+  type ReloadMode,
   removeModel,
   selectModel,
   setActiveModelContext,
@@ -95,10 +96,19 @@ function providerModelCountLabel(configured: number, catalog: number): string {
   return `${configured} configured${catalog > 0 ? ` · ${catalog} catalog` : ""}`;
 }
 
-async function runReloadProvider(ctx: ScreenContext, providerId: string, pi?: PiModelApi): Promise<void> {
+async function runReloadProvider(ctx: ScreenContext, providerId: string, pi?: PiModelApi, mode: ReloadMode = "merge"): Promise<void> {
   setBusy(ctx, `Fetching models for ${providerId}…`);
   try {
-    const result = await reloadProviderModels(ctx, pi, providerId);
+    const result = await reloadProviderModels(ctx, pi, providerId, mode);
+    if (mode === "preview") {
+      const sample = result.newIds.length ? `\nNew IDs: ${result.newIds.join(", ")}${result.added > result.newIds.length ? ", …" : ""}` : "";
+      notify(ctx, `Preview for ${providerId}: ${result.catalogCount} live, ${result.added} to add, ${result.limitsUpdated} limit updates, ${result.missing} configured but not listed (kept).${sample}\nNothing saved.`);
+      return;
+    }
+    if (mode === "catalog") {
+      notify(ctx, `Cached ${result.catalogCount} models for ${providerId}. Use /set-model to activate one. Configured models unchanged.`);
+      return;
+    }
     if (!result.configuredProvider) {
       notify(
         ctx,
@@ -714,6 +724,8 @@ async function runProviderDetail(ctx: ScreenContext, pi: PiModelApi, providerId:
           ? `${summary.catalogModels} in catalog · fetched ${formatTimestamp(summary.catalogFetchedAt)}`
           : "fetch live catalog from the endpoint",
       },
+      { label: "Preview reload", value: "preview", description: "compare the live list without saving" },
+      { label: "Refresh catalog only", value: "catalog", description: "search new models without importing them all" },
       {
         label: "Models & context",
         value: "models",
@@ -768,8 +780,8 @@ async function runProviderDetail(ctx: ScreenContext, pi: PiModelApi, providerId:
       }
       continue;
     }
-    if (action === "reload") {
-      await runReloadProvider(ctx, providerId, pi);
+    if (action === "reload" || action === "preview" || action === "catalog") {
+      await runReloadProvider(ctx, providerId, pi, action === "reload" ? "merge" : action);
       continue;
     }
     if (action === "models") {
