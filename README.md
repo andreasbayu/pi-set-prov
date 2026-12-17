@@ -1,10 +1,27 @@
 # pi-set-prov
 
+[![npm version](https://img.shields.io/npm/v/pi-set-prov.svg)](https://www.npmjs.com/package/pi-set-prov)
+[![license](https://img.shields.io/github/license/andreasbayu/pi-set-prov.svg)](LICENSE)
+
 Provider and model manager for Pi. It edits Pi's own configuration (`models.json` and `settings.json`), discovers live provider catalogs, and provides a fast fuzzy model selector that stays responsive with tens of thousands of models.
 
 ## Install
 
-Place this directory in `~/.pi/agent/extensions/set-prov`. Pi discovers it on startup; run `/reload` after changing the source.
+Install from npm:
+
+```bash
+pi install npm:pi-set-prov
+```
+
+Or install directly from GitHub:
+
+```bash
+pi install git:github.com/andreasbayu/pi-set-prov
+```
+
+After installing or updating while Pi is running, execute `/reload`.
+
+For local development, place this directory in `~/.pi/agent/extensions/set-prov` and run `/reload` after changing the source.
 
 ## Commands
 
