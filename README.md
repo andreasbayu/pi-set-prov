@@ -20,7 +20,9 @@ Install only one copy. For development, use `~/.pi/agent/extensions/set-prov` in
 
 Type to filter, select a suggestion, and press Enter. The picker searches configured models, cached catalogs, and Pi's registry. A full reference selects the exact model; an ambiguous search opens the picker in the TUI. A successful selection sets the session model, saves the default for future sessions, and adds the model to `enabledModels` if that list is in use. Registry models do not need to be copied to `models.json` just to select them.
 
-## Change token limits
+## Inspect or change token limits
+
+Run `/set-model context show` to see the active model, the context window Pi is using, and the maximum output in tokens. When Pi has a usage estimate, the report also shows used and remaining tokens. This reads session state without contacting the provider or changing any settings.
 
 ```text
 /set-model context 200k 16k

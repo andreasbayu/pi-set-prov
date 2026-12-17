@@ -400,11 +400,13 @@ export default function setProvExtension(pi: ExtensionAPI): void {
     description: "Find and activate a model quickly, or set the active model's context window",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       try {
-        const ctx = completionContext();
-        const index = getModelIndex(ctx);
-        const activeProvider = activeProviderFromContext(ctx);
         const leading = prefix.trimStart();
-        if (/^context\s+/i.test(leading)) return null;
+        if (/^context\s+/i.test(leading)) {
+          const arg = leading.replace(/^context\s+/i, "").toLowerCase();
+          return "show".startsWith(arg)
+            ? [{ value: "context show", label: "show", description: "Inspect the current session limits and usage" }]
+            : null;
+        }
         const trimmed = prefix.trim();
         const lowered = trimmed.toLowerCase();
         const items: AutocompleteItem[] = [];
@@ -416,6 +418,9 @@ export default function setProvExtension(pi: ExtensionAPI): void {
           });
         }
         if (lowered !== "context") {
+          const ctx = completionContext();
+          const index = getModelIndex(ctx);
+          const activeProvider = activeProviderFromContext(ctx);
           const limit = items.length > 0 ? 24 : 25;
           const results = searchModels(index, trimmed, {
             limit,
@@ -446,6 +451,29 @@ export default function setProvExtension(pi: ExtensionAPI): void {
       const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
 
       if (tokens[0]?.toLowerCase() === "context") {
+        if (tokens[1]?.toLowerCase() === "show") {
+          if (tokens.length !== 2) {
+            ctx.ui.notify("Usage: /set-model context show", "warning");
+            return;
+          }
+          const model = ctx.model;
+          if (!model) {
+            ctx.ui.notify("No active model is selected.", "warning");
+            return;
+          }
+          const usage = ctx.getContextUsage();
+          const window = usage?.contextWindow ?? model.contextWindow;
+          const used = usage?.tokens;
+          const lines = [
+            `Active model: ${model.provider}/${model.id}`,
+            `Session context window: ${window ?? "unknown"} tokens`,
+            `Max output: ${model.maxTokens ?? "unknown"} tokens`,
+            used == null ? "Estimated usage: unavailable" : `Estimated usage: ${used} tokens`,
+          ];
+          if (used != null && window != null) lines.push(`Estimated remaining: ${Math.max(0, window - used)} tokens`);
+          ctx.ui.notify(lines.join("\n"), "info");
+          return;
+        }
         if (tokens.length === 1) {
           if (isTui) await promptSetModelContext(screen, pi);
           else ctx.ui.notify("Usage: /set-model context <contextWindow> [maxTokens]", "warning");

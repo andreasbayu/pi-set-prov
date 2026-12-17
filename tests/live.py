@@ -59,7 +59,16 @@ export default function(pi) {
 
     try:
         assert 'Context updated' in rpc('prompt', message='/set-model context 200k 16k')[1]
-        assert rpc('get_session_stats')[0]['contextUsage']['contextWindow'] == 200000
+        usage = rpc('get_session_stats')[0]['contextUsage']
+        assert usage['contextWindow'] == 200000
+        paths = [agent / 'models.json', agent / 'settings.json']
+        before = [p.read_bytes() for p in paths]
+        report = rpc('prompt', message='/set-model context show')[1]
+        assert 'Active model: local-test/one' in report
+        assert 'Session context window: 200000 tokens' in report
+        assert 'Max output: 16000 tokens' in report
+        assert f"Estimated remaining: {200000 - usage['tokens']} tokens" in report
+        assert [p.read_bytes() for p in paths] == before
         rpc('cycle_model')
         assert rpc('get_state')[0]['model']['id'] == 'two'
         rpc('cycle_model')

@@ -1,6 +1,6 @@
 {
   "name": "pi-set-prov",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Fast provider and model management for Pi with live discovery and fuzzy model selection",
   "author": "andreasbayu",
   "repository": {
