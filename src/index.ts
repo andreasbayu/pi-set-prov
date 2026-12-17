@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import {
+  type ActionContext,
   activeProviderFromContext,
   addProvider,
   deleteProvider,
@@ -8,6 +9,7 @@ import {
   getModelIndex,
   getModelsSnapshot,
   invalidateModelIndex,
+  refreshActiveSessionModel,
   setActiveModelContext,
   setActiveProvider,
   setProviderContext,
@@ -209,13 +211,21 @@ function parseApiOptions(tokens: string[]): { id?: string; baseUrl?: string; api
 export default function setProvExtension(pi: ExtensionAPI): void {
   pi.on("session_start" as any, (_event: any, ctx: any) => {
     latestContext = ctx;
+    invalidateModelIndex();
   });
   pi.on("session_shutdown" as any, () => {
     latestContext = undefined;
   });
-  pi.on("model_select" as any, (event: any) => {
+  pi.on("model_select", async (event, ctx) => {
     const provider = event?.model?.provider;
     if (typeof provider !== "string" || !provider) return;
+    if (ctx.scopedModels.length && event.model !== ctx.modelRegistry.find(provider, event.model.id)) {
+      try {
+        await refreshActiveSessionModel(ctx as ActionContext, pi, provider, event.model.id);
+      } catch (error) {
+        ctx.ui.notify(String(error), "warning");
+      }
+    }
     try {
       const state = loadState();
       if (state.activeProvider !== provider) {

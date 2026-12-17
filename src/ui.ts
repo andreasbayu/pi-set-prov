@@ -305,7 +305,7 @@ export async function showConfirm(
   title: string,
   message: string,
   options: { defaultNo?: boolean } = {},
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   const result = await overlay<string>(ctx, title, (tui, theme, done) => {
     let selected = options.defaultNo ? 1 : 0;
 
@@ -344,7 +344,7 @@ export async function showConfirm(
 
     return { render, handleInput };
   });
-  return result === "yes";
+  return result === undefined ? undefined : result === "yes";
 }
 
 export async function showMenu<T>(

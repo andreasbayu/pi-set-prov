@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { formatTokens, withWriteLock } from "./io.ts";
 import { discoverProviderModels } from "./discovery.ts";
 import { buildModelIndex, resolveModelQuery, searchModels, type ModelIndex, type RegistryModelLike } from "./search.ts";
@@ -47,12 +48,13 @@ export interface ActionContext {
   model?: RegistryModel | null;
   scopedModels?: Array<{ model: unknown; thinkingLevel?: string }>;
   modelRegistry: {
-    refresh(options?: { allowNetwork?: boolean }): Promise<{ errors?: Map<string, unknown> } | void>;
+    refresh(options?: { allowNetwork?: boolean; providers?: string[] }): Promise<{ errors?: Map<string, unknown>; aborted?: boolean } | void>;
     getError?(): string | undefined;
     getAll(): RegistryModel[];
     find(provider: string, modelId: string): RegistryModel | undefined;
     getProvider?(provider: string): unknown;
-    getApiKeyForProvider?(provider: string): Promise<string | undefined>;
+    getProviderAuth(provider: string): Promise<{ auth: { apiKey?: string; headers?: Record<string, string>; baseUrl?: string } } | undefined>;
+    getProviderAuthStatus?(provider: string): { source?: string };
     hasConfiguredAuth?(model: RegistryModel): boolean;
   };
 }
@@ -133,11 +135,14 @@ export function activeProviderFromContext(ctx: ActionContext): string | undefine
   return undefined;
 }
 
-export async function refreshRegistry(ctx: ActionContext): Promise<void> {
+export async function refreshRegistry(ctx: ActionContext, providerId?: string): Promise<void> {
   try {
-    await ctx.modelRegistry.refresh({ allowNetwork: false });
+    const result = await ctx.modelRegistry.refresh({ allowNetwork: false, ...(providerId && { providers: [providerId] }) });
     const error = ctx.modelRegistry.getError?.();
     if (error) throw new Error(error);
+    if (result?.aborted || (providerId && result?.errors?.has(providerId))) {
+      throw new Error(`Pi could not refresh provider ${providerId}. Check its configuration.`);
+    }
   } finally {
     invalidateModelIndex();
   }
@@ -165,14 +170,6 @@ function providerRegistryInfo(ctx: ActionContext, providerId: string): Record<st
   }
 }
 
-async function resolveProviderApiKey(ctx: ActionContext, providerId: string, configuredKey?: string): Promise<string | undefined> {
-  if (configuredKey) return configuredKey;
-  try {
-    return await ctx.modelRegistry.getApiKeyForProvider?.(providerId);
-  } catch {
-    return undefined;
-  }
-}
 
 export async function reloadProviderModels(
   ctx: ActionContext,
@@ -186,13 +183,15 @@ export async function reloadProviderModels(
   const api = providerConfig?.api
     ?? (typeof registryInfo?.api === "string" ? registryInfo.api : undefined)
     ?? providerConfig?.models?.find((model) => typeof model.api === "string")?.api;
-  const headers = providerConfig?.headers
-    ?? (registryInfo?.headers && typeof registryInfo.headers === "object" ? registryInfo.headers as Record<string, string> : undefined);
   if (!baseUrl) {
     throw new Error(`Provider "${providerId}" has no baseUrl configured.`);
   }
-  const apiKey = await resolveProviderApiKey(ctx, providerId, providerConfig?.apiKey);
-  const discovered: DiscoveredCatalog = await discoverProviderModels({ baseUrl, api, apiKey, headers });
+  await refreshRegistry(ctx, providerId);
+  const resolved = await ctx.modelRegistry.getProviderAuth(providerId);
+  if (!resolved && (providerConfig?.apiKey || providerConfig?.headers)) {
+    throw new Error(`Pi could not resolve the configured credentials for ${providerId}.`);
+  }
+  const discovered: DiscoveredCatalog = await discoverProviderModels({ baseUrl, api, ...resolved?.auth });
   const fetchedAt = new Date().toISOString();
 
   const result = await withWriteLock(() => {
@@ -251,12 +250,9 @@ export async function reloadProviderModels(
     };
   });
 
-  if (result.modelsChanged) {
-    await refreshRegistry(ctx);
-    await refreshActiveSessionModel(ctx, pi, providerId);
-  } else {
-    invalidateModelIndex();
-  }
+  if (result.modelsChanged) await refreshRegistry(ctx, providerId);
+  await refreshActiveSessionModel(ctx, pi, providerId);
+  invalidateModelIndex();
   const { modelsChanged: _changed, ...publicResult } = result;
   return publicResult;
 }
@@ -315,11 +311,12 @@ async function activateModel(ctx: ActionContext, pi: PiModelApi, model: Registry
   }
 }
 
-async function refreshActiveSessionModel(
+export async function refreshActiveSessionModel(
   ctx: ActionContext,
   pi: PiModelApi | undefined,
   providerId?: string,
   modelId?: string,
+  force = false,
 ): Promise<boolean> {
   if (!pi) return false;
   const current = ctx.model;
@@ -327,27 +324,13 @@ async function refreshActiveSessionModel(
   if (providerId && current.provider !== providerId) return false;
   if (modelId && current.id !== modelId) return false;
 
-  let fresh: RegistryModel | undefined;
-  try {
-    fresh = ctx.modelRegistry.find(current.provider, current.id);
-  } catch {
-    return false;
+  const fresh = ctx.modelRegistry.find(current.provider, current.id);
+  if (!fresh) throw new Error(`Model ${current.provider}/${current.id} is no longer in the registry.`);
+  if (!force && isDeepStrictEqual(current, fresh)) return false;
+  if (!(await pi.setModel(fresh))) {
+    throw new Error(`Session model ${current.provider}/${current.id} was not updated. Check the provider credentials.`);
   }
-  if (!fresh) return false;
-
-  const currentRecord = current as RegistryModel & Record<string, unknown>;
-  const freshRecord = fresh as RegistryModel & Record<string, unknown>;
-  const changed =
-    fresh.contextWindow !== current.contextWindow ||
-    fresh.maxTokens !== current.maxTokens ||
-    fresh.reasoning !== current.reasoning ||
-    fresh.name !== current.name ||
-    JSON.stringify(fresh.input ?? []) !== JSON.stringify(current.input ?? []) ||
-    freshRecord.baseUrl !== currentRecord.baseUrl ||
-    freshRecord.api !== currentRecord.api ||
-    JSON.stringify(freshRecord.headers ?? null) !== JSON.stringify(currentRecord.headers ?? null);
-  if (!changed) return false;
-  return activateModel(ctx, pi, fresh);
+  return true;
 }
 
 export async function setActiveProvider(
@@ -520,7 +503,7 @@ export async function updateModelEntry(
     saveModelsFile(models);
     return entry;
   });
-  await refreshRegistry(ctx);
+  await refreshRegistry(ctx, providerId);
   await refreshActiveSessionModel(ctx, pi, providerId, modelId);
   return updated;
 }
@@ -555,7 +538,27 @@ export async function setActiveModelContext(
   }
   const patch: Partial<ModelEntry> = { contextWindow };
   if (maxTokens !== undefined) patch.maxTokens = maxTokens;
-  const entry = await updateModelEntry(ctx, pi, active.provider, active.id, patch);
+  let entry: ModelEntry;
+  if (loadModelsFile().providers?.[active.provider]?.models?.some(model => model.id === active.id)) {
+    entry = await updateModelEntry(ctx, pi, active.provider, active.id, patch);
+  } else {
+    const limit = Math.min(maxTokens ?? active.maxTokens ?? 16384, contextWindow);
+    await withWriteLock(() => {
+      const models = loadModelsFile();
+      const providers = models.providers ??= {};
+      const provider = providers[active.provider] ??= {};
+      const overrides = provider.modelOverrides ??= {};
+      const previous = overrides[active.id];
+      overrides[active.id] = { ...(typeof previous === "object" && previous), contextWindow, maxTokens: limit };
+      saveModelsFile(models);
+    });
+    await refreshRegistry(ctx, active.provider);
+    await refreshActiveSessionModel(ctx, pi, active.provider, active.id);
+    entry = { id: active.id, contextWindow, maxTokens: limit };
+  }
+  if (ctx.model?.contextWindow !== contextWindow || (maxTokens !== undefined && ctx.model.maxTokens !== maxTokens)) {
+    throw new Error("Limits were saved, but the effective model has different limits. Check modelOverrides or provider extensions.");
+  }
   return {
     provider: active.provider,
     modelId: active.id,
@@ -603,7 +606,7 @@ export async function setProviderContext(
     saveModelsFile(models);
     return list.length;
   });
-  await refreshRegistry(ctx);
+  await refreshRegistry(ctx, providerId);
   await refreshActiveSessionModel(ctx, pi, providerId);
   return { updated, contextWindow, maxTokens };
 }
@@ -645,7 +648,7 @@ export async function addModelManually(
       ...(input.name?.trim() ? { name: input.name.trim() } : baseEntry?.name ? { name: baseEntry.name } : {}),
       reasoning: input.reasoning ?? baseEntry?.reasoning ?? false,
       ...(baseEntry?.thinkingLevelMap ? { thinkingLevelMap: baseEntry.thinkingLevelMap } : {}),
-      input: input.imageInput ? ["text", "image"] : baseEntry?.input ?? ["text"],
+      input: input.imageInput === undefined ? baseEntry?.input ?? ["text"] : input.imageInput ? ["text", "image"] : ["text"],
       contextWindow,
       maxTokens,
       cost: baseEntry?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -784,6 +787,7 @@ function validateProviderId(id: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)) {
     throw new Error("Provider id may contain letters, digits, dots, dashes, and underscores.");
   }
+  if (trimmed.toLowerCase() === "add" || trimmed in Object.prototype) throw new Error("This provider id is reserved.");
   return trimmed;
 }
 
@@ -824,7 +828,9 @@ export async function addProvider(
   };
   await withWriteLock(() => {
     const models = loadModelsFile();
-    if (models.providers?.[id]) throw new Error(`Provider "${id}" already exists.`);
+    if (Object.keys(models.providers ?? {}).some(key => key.toLowerCase() === id.toLowerCase())) {
+      throw new Error(`Provider "${id}" already exists.`);
+    }
     if (!models.providers) models.providers = {};
     models.providers[id] = provider;
     saveModelsFile(models);
@@ -852,12 +858,13 @@ export async function editProvider(
     saveModelsFile(models);
     return provider;
   });
-  await refreshRegistry(ctx);
-  await refreshActiveSessionModel(ctx, pi, providerId);
+  await refreshRegistry(ctx, providerId);
+  await refreshActiveSessionModel(ctx, pi, providerId, undefined, true);
   return updated;
 }
 
 export async function deleteProvider(ctx: ActionContext, providerId: string): Promise<{ removedConfig: boolean; removedCatalog: boolean }> {
+  if (ctx.model?.provider === providerId) throw new Error("Switch to another provider before deleting the active provider.");
   const result = await withWriteLock(() => {
     const models = loadModelsFile();
     const catalog = loadCatalogFile();
@@ -906,6 +913,9 @@ export async function removeModel(
   providerId: string,
   modelId: string,
 ): Promise<{ removed: boolean }> {
+  if (ctx.model?.provider === providerId && ctx.model.id === modelId) {
+    throw new Error("Switch models before removing the active model.");
+  }
   const removed = await withWriteLock(() => {
     const models = loadModelsFile();
     const provider = models.providers?.[providerId];

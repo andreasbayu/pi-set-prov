@@ -1,4 +1,3 @@
-import { execSync } from "node:child_process";
 import type { CatalogModel, DiscoveredCatalog, InputModality, ModelCost } from "./types.ts";
 
 const DUMMY_KEYS = new Set(["no-key", "no-key-required", "sk-no-key-required", "dummy", "none", "local"]);
@@ -9,36 +8,6 @@ export interface DiscoveryAuth {
   api?: string;
   apiKey?: string;
   headers?: Record<string, string>;
-}
-
-export function resolveConfigReference(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith("$")) {
-    const name = trimmed.replace(/^\$\{?|\}$/g, "");
-    return name ? process.env[name] || undefined : undefined;
-  }
-  if (trimmed.startsWith("!")) {
-    const command = trimmed.slice(1).trim();
-    if (!command) return undefined;
-    try {
-      return execSync(command, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5000,
-        shell: "/bin/sh",
-      }).trim() || undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  if (DUMMY_KEYS.has(trimmed.toLowerCase())) return undefined;
-  return trimmed;
-}
-
-function resolveHeaderValue(value: string): string {
-  return resolveConfigReference(value) ?? "";
 }
 
 export function buildEndpointCandidates(baseUrl: string | undefined, api: string | undefined): string[] {
@@ -69,10 +38,10 @@ export function buildEndpointCandidates(baseUrl: string | undefined, api: string
 function buildHeaders(auth: DiscoveryAuth): Record<string, string> {
   const headers: Record<string, string> = { Accept: "application/json" };
   for (const [key, value] of Object.entries(auth.headers ?? {})) {
-    headers[key] = resolveHeaderValue(value);
+    headers[key.toLowerCase()] = value;
   }
-  const apiKey = resolveConfigReference(auth.apiKey);
-  if (!apiKey) return headers;
+  const apiKey = auth.apiKey;
+  if (!apiKey || DUMMY_KEYS.has(apiKey.toLowerCase())) return headers;
   if (auth.api === "anthropic-messages") {
     if (!headers["x-api-key"]) headers["x-api-key"] = apiKey;
     if (!headers["anthropic-version"]) headers["anthropic-version"] = "2023-06-01";
@@ -97,6 +66,7 @@ async function fetchJson(endpoint: string, headers: Record<string, string>): Pro
   try {
     response = await fetch(endpoint, {
       headers,
+      redirect: "error",
       signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     });
   } catch (error) {
@@ -104,14 +74,7 @@ async function fetchJson(endpoint: string, headers: Record<string, string>): Pro
     throw new Error(`Request failed: ${message}`);
   }
   if (!response.ok) {
-    let snippet = "";
-    try {
-      snippet = (await response.text()).trim().slice(0, 200);
-    } catch {}
-    throw new DiscoveryHttpError(
-      response.status,
-      `HTTP ${response.status} ${response.statusText}${snippet ? `: ${snippet}` : ""}`,
-    );
+    throw new DiscoveryHttpError(response.status, `HTTP ${response.status}`);
   }
   const text = await response.text();
   try {
@@ -270,7 +233,7 @@ function extractModelList(payload: unknown): unknown[] {
     if (Array.isArray(record.models)) return record.models;
     if (Array.isArray(record.items)) return record.items;
   }
-  return [];
+  throw new Error("Endpoint did not return a model list.");
 }
 
 export async function discoverProviderModels(auth: DiscoveryAuth): Promise<DiscoveredCatalog> {

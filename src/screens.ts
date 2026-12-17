@@ -252,6 +252,10 @@ async function runProviderEditFlow(ctx: ScreenContext, pi: PiModelApi, providerI
         description: provider.apiKey ? "(set)" : "(not set)",
       },
       {
+        label: "Remove configured API key",
+        value: "removeKey",
+      },
+      {
         label: "Auth header",
         value: "authHeader",
         description: provider.authHeader ? "enabled (Authorization: Bearer)" : "disabled",
@@ -296,16 +300,29 @@ async function runProviderEditFlow(ctx: ScreenContext, pi: PiModelApi, providerI
       if (value === undefined) continue;
       await editProvider(ctx, pi, providerId, { api: value });
       notify(ctx, `API type set to ${value}.`, "info");
-    } else if (action === "apiKey") {
-      const value = await showInput(ctx as any, `API key · ${providerId}`, {
-        hint: "Enter keeps current · Ctrl+U clears · $ENV_VAR and !command allowed",
-        value: provider.apiKey ?? "",
-        mask: true,
-      });
-      if (value === undefined) continue;
-      const next = value.trim() || undefined;
-      await editProvider(ctx, pi, providerId, { apiKey: next });
-      notify(ctx, next ? "API key updated." : "API key removed.", "info");
+    } else if (action === "apiKey" || action === "removeKey") {
+      let next: string | undefined;
+      if (action === "removeKey") {
+        if (!await showConfirm(ctx as any, "Remove API key", `Remove the models.json key for ${providerId}?`, { defaultNo: true })) continue;
+      } else {
+        const value = await showInput(ctx as any, `Replace API key · ${providerId}`, {
+          hint: "Enter a new key or $ENV_VAR; blank keeps the current key",
+          mask: true,
+        });
+        if (!value?.trim()) continue;
+        next = value.trim();
+      }
+      try {
+        await editProvider(ctx, pi, providerId, { apiKey: next });
+        const source = ctx.modelRegistry.getProviderAuthStatus?.(providerId).source;
+        if (source === "stored" || source === "runtime") {
+          notify(ctx, `models.json updated. Pi is using a ${source} credential for ${providerId} instead.`, "warning");
+        } else {
+          notify(ctx, next ? "API key updated." : "Configured API key removed.");
+        }
+      } catch (error) {
+        notify(ctx, `API key change: ${error instanceof Error ? error.message : String(error)}`, "error");
+      }
     } else if (action === "authHeader") {
       const enabled = await showConfirm(
         ctx as any,
@@ -313,6 +330,7 @@ async function runProviderEditFlow(ctx: ScreenContext, pi: PiModelApi, providerI
         "Send the resolved API key as Authorization: Bearer?",
         { defaultNo: !provider.authHeader },
       );
+      if (enabled === undefined) continue;
       await editProvider(ctx, pi, providerId, { authHeader: enabled ? true : undefined });
       notify(ctx, enabled ? "Auth header enabled." : "Auth header disabled.", "info");
     } else if (action === "headers") {
@@ -395,12 +413,14 @@ async function promptAddManualModel(ctx: ScreenContext, providerId: string): Pro
     `Mark ${id} as supporting reasoning?`,
     { defaultNo: !(catalogModel?.reasoning ?? false) },
   );
+  if (reasoning === undefined) return undefined;
   const imageInput = await showConfirm(
     ctx as any,
     "Image input",
     `Does ${id} accept image input?`,
     { defaultNo: !(catalogModel?.input.includes("image") ?? false) },
   );
+  if (imageInput === undefined) return undefined;
   const name = await promptOptionalText(
     ctx,
     `Display name · ${id}`,
@@ -902,7 +922,7 @@ export async function promptSetModelContext(ctx: ScreenContext, pi: PiModelApi):
   if (contextWindow === undefined) return;
 
   const maxInitialRaw = entry?.maxTokens ?? active.maxTokens;
-  const maxInitial = maxInitialRaw !== undefined ? String(maxInitialRaw) : "";
+  const maxInitial = maxInitialRaw !== undefined ? String(Math.min(maxInitialRaw, contextWindow)) : "";
   let maxTokens: number | null | undefined;
   for (;;) {
     maxTokens = await promptOptionalTokenCount(

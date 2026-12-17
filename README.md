@@ -1,120 +1,65 @@
 # pi-set-prov
 
-[![npm version](https://img.shields.io/npm/v/pi-set-prov.svg)](https://www.npmjs.com/package/pi-set-prov)
-[![license](https://img.shields.io/github/license/andreasbayu/pi-set-prov.svg)](LICENSE)
+Manage Pi providers and search models by ID or display name without opening `/model`.
 
-Provider and model manager for Pi. It edits Pi's own configuration (`models.json` and `settings.json`), discovers live provider catalogs, and provides a fast fuzzy model selector that stays responsive with tens of thousands of models.
-
-## Install
-
-Install from npm:
-
-```bash
+```sh
 pi install npm:pi-set-prov
-```
-
-Or install directly from GitHub:
-
-```bash
+# Or install from GitHub instead:
 pi install git:github.com/andreasbayu/pi-set-prov
 ```
 
-After installing or updating while Pi is running, execute `/reload`.
+Install only one copy. For development, use `~/.pi/agent/extensions/set-prov` instead of installing a package. Run `/reload` once after installing or changing extension code in an open session.
 
-For local development, place this directory in `~/.pi/agent/extensions/set-prov` and run `/reload` after changing the source.
-
-## Commands
-
-### `/set-prov`
-
-Manage providers and their models.
+## Choose a model
 
 ```text
-/set-prov
-/set-prov add
-/set-prov <provider> [active|reload|models|context|edit|delete]
+/set-model
+/set-model <query>
+/set-model <provider>/<model-id>
 ```
 
-- `/set-prov` opens the provider manager in the TUI, or prints an overview outside the TUI.
-- `/set-prov add` opens an interactive add-provider flow in the TUI. Outside the TUI:
+Type to filter, select a suggestion, and press Enter. The picker searches configured models, cached catalogs, and Pi's registry. A full reference selects the exact model; an ambiguous search opens the picker in the TUI. A successful selection sets the session model, saves the default for future sessions, and adds the model to `enabledModels` if that list is in use. Registry models do not need to be copied to `models.json` just to select them.
 
-  ```text
-  /set-prov add <id> <baseUrl> [api] [apiKey] [name]
-  ```
-
-  `api` defaults to `openai-completions`. `apiKey` accepts a literal key, `$ENV_VAR`, `${ENV_VAR}`, or `!command`.
-
-- `/set-prov <provider>` opens that provider's detail screen in the TUI, or prints its summary outside the TUI.
-- `/set-prov <provider> active` selects the provider as active and activates its current/preferred model.
-- `/set-prov <provider> reload` fetches the provider's live model catalog, updates the cache, adds newly discovered models to `models.json`, and refreshes limits for non-manual entries.
-- `/set-prov <provider> models` opens the model manager in the TUI, or lists configured models outside the TUI.
-- `/set-prov <provider> context` opens the context-window prompt in the TUI. Outside the TUI:
-
-  ```text
-  /set-prov <provider> context <contextWindow> [maxTokens]
-  ```
-
-  Token counts accept `k` and `m` suffixes (for example `256k`, `1m`, `1.5M`) as well as underscores (`256_000`). The values are applied to every configured model of the provider and stored as defaults for models added later. When the active model belongs to that provider, the change is pushed to the current session immediately (no `/reload` needed).
-
-- `/set-prov <provider> edit` opens the provider editor in the TUI.
-- `/set-prov <provider> delete` opens a confirmation in the TUI. Outside the TUI pass `--yes` to delete.
-
-Provider ids complete after `/set-prov `. After a provider id, subcommands (`active`, `reload`, `models`, `context`, `edit`, `delete`) complete from the live provider list.
-
-### `/set-model`
+## Change token limits
 
 ```text
-/set-model [query]
-/set-model context [contextWindow] [maxTokens]
+/set-model context 200k 16k
+/set-prov my-gateway context 1.5M 32k
 ```
 
-Find a model and activate it, or change the context window of the currently active model.
+The first command edits **only the active model**. The second sets provider defaults for future additions and overwrites the limits of **all configured model entries** for that provider, including earlier manual edits. Omit the output limit to keep the existing value, capped at the new window. Both commands open input prompts when run without values in the TUI.
 
-- `/set-model context 256k [32k]` updates the active model's `contextWindow` and optional `maxTokens` immediately. Token counts accept `k` and `m` suffixes (`128k`, `1m`, `1.5M`) and underscores. In the TUI, `/set-model context` without values opens input prompts prefilled with the current limits. The change marks the model `manual` so catalog reloads preserve it.
-- In the TUI, `/set-model` opens a fuzzy model picker. Typing filters immediately across configured models, cached catalog models, and Pi registry models.
-- Argument completion also shows matching models while typing `/set-model <query>` and offers the `context` subcommand. Press Enter on a completion to select it.
-- `/set-model provider/model` or an exact model id resolves directly.
-- A unique fuzzy match is selected automatically; an ambiguous query opens the picker in the TUI (outside the TUI it lists suggestions).
-- Selecting a model activates it, saves it as Pi's default model, adds it to `enabledModels` when that list is in use, and adds it to `models.json` if it existed only in the catalog or registry.
+`k` means 1,000 and `m` means 1,000,000. Case does not matter; `1.5M` and `1_500_000` are equivalent. These limits tell Pi how to use the model; they do not increase the limits of the upstream service.
 
-The model index is cached against the modification stamps of `models.json`, `settings.json`, `state.json`, and `catalog.json`, so repeated keystrokes do not rebuild it.
+## Manage a provider
 
-## TUI screens
-
-- **Providers**: browse all configured and catalog-only providers, jump to the active provider, add a provider, or open provider details.
-- **Provider**: activate, reload, edit connection settings, set limits for all models, add models manually, or delete.
-- **Models & context**: reload, set provider-wide context/output limits, add models from the discovered catalog, add a model manually, or open a model.
-- **Model**: activate, set context window, set max output tokens, toggle reasoning and image input, rename, or remove. Prompts accept `k`/`m` units, and changes to the active model are applied to the current session immediately.
-- **Model picker**: fuzzy search with keyboard navigation, paging, and active/current indicators.
-
-All screens use Pi overlay components and support `↑`/`↓`, `Enter`, `Esc`, typing to filter, and paging keys.
-
-## Files
-
-The plugin writes only to Pi's agent directory (`~/.pi/agent`, or `$PI_CODING_AGENT_DIR` when set):
-
-| File | Purpose |
+| Command | Action |
 | --- | --- |
-| `models.json` | Providers and configured models. Written atomically with a `.bak` copy. |
-| `settings.json` | Default provider/model and `enabledModels` updates. Written atomically with a `.bak` copy. |
-| `set-prov/catalog.json` | Cached discovered model catalogs per provider, including fetch time, endpoint, and parsed metadata. |
-| `set-prov/state.json` | Plugin state: active provider and provider-wide default limits. |
+| `/set-prov` | Open the provider manager (or print an overview in RPC mode). |
+| `/set-prov add` | Enter a provider ID, base URL, API type and credentials. |
+| `/set-prov <id> edit` | Edit the connection, replace the configured key or remove it explicitly. |
+| `/set-prov <id> reload` | Fetch the live model catalog. Add new IDs and update non-manual limits without pruning missing IDs. |
+| `/set-prov <id> active` | Switch to a model from this provider. |
+| `/set-prov <id> models` | Browse, edit, add or remove configured model entries. |
+| `/set-prov <id> delete` | Confirm deletion in the TUI; RPC requires `--yes`. Switch away from the active provider before deleting it. |
 
-## Discovery
+Provider IDs and actions support tab completion. Outside the TUI, add a provider with `/set-prov add <id> <baseUrl> [api] [apiKey] [name]`. Prefer an environment reference (such as `$GATEWAY_KEY`) to typing a secret into command history.
 
-`reload` derives endpoint candidates from the provider's `baseUrl` and API type, sends the resolved API key/headers, and parses common model list formats. For gateways that expose rich metadata it maps:
+## What changes live
 
-- `input_token_limit` / `context_window` / `context_length` to `contextWindow`
-- `max_output_tokens` / `max_tokens` to `maxTokens`
-- `modality` / `input_modalities` / `input` to text/image input
-- `reasoning_levels` / reasoning flags to `reasoning` and `thinkingLevelMap`
-- `pricing` to per-million-token cost
-- `upstream_label` / display names to `name`
+Model and connection edits refresh Pi's registry in the current process. Updated limits apply to the active model; new credentials apply to subsequent requests, not requests already in flight. Discovery uses Pi's resolved provider credentials. If Pi has a stored login or a runtime key, that credential can take precedence over `models.json`. Editing a configured key does not overwrite a login; use Pi's authentication controls to change it. A provider's `reload` fetches its catalog; Pi's `/reload` loads extension code. They are different operations.
 
-Existing model entries keep their manual values. Each model carries a `limitSource` marker:
+## Storage
 
-- `detected`: limits came from discovery and are refreshed by later reloads.
-- `default`: limits were filled with fallbacks and can be refreshed.
-- `manual`: limits were set through this plugin; reloads preserve them.
+Paths are relative to Pi's agent directory (`~/.pi/agent` by default):
 
-Setting a provider-wide context window marks its models `manual` and stores the values as provider defaults, so reloads keep the configured context while new models inherit it.
+- `models.json`: provider definitions, model entries and overrides. Catalog refreshes preserve manual limits.
+- `settings.json`: default provider/model and enabled model references.
+- `set-prov/catalog.json`: the last successful catalog response, normalized by model ID.
+- `set-prov/state.json`: the selected provider and provider defaults.
+
+Writes to `models.json` and `settings.json` keep a `.bak` copy. Treat the backups as sensitive if your configuration contains literal keys.
+
+## Test
+
+Run `python3 tests/live.py` with Pi on `PATH`. The test uses an isolated agent directory and a loopback HTTP server.
