@@ -514,7 +514,19 @@ export async function updateModelEntry(
     if (typeof entry.maxTokens === "number" && entry.maxTokens > contextWindow) {
       entry.maxTokens = contextWindow;
     }
-    if (touchesLimits) entry.limitSource = "manual";
+    if (touchesLimits) {
+      entry.limitSource = "manual";
+      const overrides = provider.modelOverrides ??= {};
+      const override = overrides[modelId];
+      const preserved = override && typeof override === "object" && !Array.isArray(override)
+        ? override as Record<string, unknown>
+        : {};
+      overrides[modelId] = {
+        ...preserved,
+        contextWindow: entry.contextWindow,
+        maxTokens: entry.maxTokens,
+      };
+    }
     saveModelsFile(models);
     return entry;
   });
@@ -564,7 +576,10 @@ export async function setActiveModelContext(
       const provider = providers[active.provider] ??= {};
       const overrides = provider.modelOverrides ??= {};
       const previous = overrides[active.id];
-      overrides[active.id] = { ...(typeof previous === "object" && previous), contextWindow, maxTokens: limit };
+      const previousRecord = previous && typeof previous === "object" && !Array.isArray(previous)
+        ? previous as Record<string, unknown>
+        : {};
+      overrides[active.id] = { ...previousRecord, contextWindow, maxTokens: limit };
       saveModelsFile(models);
     });
     await refreshRegistry(ctx, active.provider);
@@ -617,6 +632,16 @@ export async function setProviderContext(
       const targetMax = maxTokens ?? entry.maxTokens ?? defaults.maxTokens ?? Math.min(16384, contextWindow);
       entry.maxTokens = Math.min(targetMax, contextWindow);
       entry.limitSource = "manual";
+      const overrides = provider.modelOverrides ??= {};
+      const override = overrides[entry.id];
+      const preserved = override && typeof override === "object" && !Array.isArray(override)
+        ? override as Record<string, unknown>
+        : {};
+      overrides[entry.id] = {
+        ...preserved,
+        contextWindow: entry.contextWindow,
+        maxTokens: entry.maxTokens,
+      };
     }
     saveModelsFile(models);
     return list.length;

@@ -26,7 +26,8 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(('127.0.0.1', 0), Ca
     agent = Path(directory)
     models = [{'id': name, 'contextWindow': 128000} for name in ('one', 'two')]
     provider = dict(api='openai-completions', baseUrl=f'http://127.0.0.1:{server.server_port}/v1',
-                    apiKey='test-old', models=models)
+                    apiKey='test-old', models=models,
+                    modelOverrides={'one': {'contextWindow': 192000, 'maxTokens': 48000, 'cost': {'input': 3}}})
     (agent / 'models.json').write_text(json.dumps({'providers': {'local-test': provider}}))
     (agent / 'settings.json').write_text(json.dumps({'enabledModels': ['local-test/*']}))
     probe = agent / 'probe.ts'
@@ -61,6 +62,10 @@ export default function(pi) {
         assert 'Context updated' in rpc('prompt', message='/set-model context 200k 16k')[1]
         usage = rpc('get_session_stats')[0]['contextUsage']
         assert usage['contextWindow'] == 200000
+        assert rpc('get_state')[0]['model']['maxTokens'] == 16000
+        override = json.loads((agent / 'models.json').read_text())['providers']['local-test']['modelOverrides']['one']
+        assert (override['contextWindow'], override['maxTokens']) == (200000, 16000)
+        assert override['cost'] == {'input': 3}
         paths = [agent / 'models.json', agent / 'settings.json']
         before = [p.read_bytes() for p in paths]
         report = rpc('prompt', message='/set-model context show')[1]
@@ -78,6 +83,9 @@ export default function(pi) {
         rpc('cycle_model')
         assert rpc('get_session_stats')[0]['contextUsage']['contextWindow'] == 64000
         assert rpc('get_state')[0]['model']['maxTokens'] == 8000
+        overrides = json.loads((agent / 'models.json').read_text())['providers']['local-test']['modelOverrides']
+        assert (overrides['one']['contextWindow'], overrides['one']['maxTokens']) == (64000, 8000)
+        assert overrides['one']['cost'] == {'input': 3}
         assert 'rotated' in rpc('prompt', message='/rotate-fixture')[1]
         config = agent / 'models.json'
         cache = agent / 'set-prov/catalog.json'
