@@ -63,11 +63,19 @@ export interface PiModelApi {
   setModel(model: unknown): boolean | Promise<boolean>;
 }
 
-export type ReloadMode = "merge" | "preview" | "catalog";
+export type ReloadMode = "merge" | "preview";
 
 export interface ReloadResult {
   missing: number;
   newIds: string[];
+  plannedAdds: Array<{ id: string; contextWindow?: number; maxTokens?: number }>;
+  plannedAddsTruncated: boolean;
+  plannedLimitUpdates: Array<{
+    id: string;
+    contextWindow?: { from?: number; to?: number };
+    maxTokens?: { from?: number; to?: number };
+  }>;
+  plannedLimitUpdatesTruncated: boolean;
   providerId: string;
   endpoint: string;
   fetchedAt: string;
@@ -220,34 +228,82 @@ export async function reloadProviderModels(
     let added = 0;
     let missing = 0;
     const newIds: string[] = [];
+    const plannedAdds: ReloadResult["plannedAdds"] = [];
+    let plannedAddsTruncated = false;
+    const plannedLimitUpdates: ReloadResult["plannedLimitUpdates"] = [];
+    let plannedLimitUpdatesTruncated = false;
     let limitsUpdated = 0;
     let totalConfigured = 0;
     let modelsChanged = false;
 
-    if (provider && mode !== "catalog") {
+    if (provider) {
       const defaults = getProviderDefaults(state, providerId);
       const list = providerModels(provider);
+      const configuredCount = list.length;
       const byId = new Map(list.map((model) => [model.id, model]));
       const matched = new Set<string>();
       for (const catalogModel of discovered.models) {
         const existing = byId.get(catalogModel.id);
         if (existing) {
           matched.add(existing.id);
-          if (updateModelLimitsFromCatalog(existing, catalogModel)) limitsUpdated++;
+          const proposed = { ...existing };
+          if (updateModelLimitsFromCatalog(proposed, catalogModel)) {
+            limitsUpdated++;
+            if (plannedLimitUpdates.length < 20) {
+              plannedLimitUpdates.push({
+                id: existing.id,
+                ...(proposed.contextWindow !== existing.contextWindow
+                  ? { contextWindow: { from: existing.contextWindow, to: proposed.contextWindow } }
+                  : {}),
+                ...(proposed.maxTokens !== existing.maxTokens
+                  ? { maxTokens: { from: existing.maxTokens, to: proposed.maxTokens } }
+                  : {}),
+              });
+            } else plannedLimitUpdatesTruncated = true;
+            if (mode === "merge") {
+              const contextChanged = proposed.contextWindow !== existing.contextWindow;
+              const maxChanged = proposed.maxTokens !== existing.maxTokens;
+              Object.assign(existing, proposed);
+              const override = provider.modelOverrides?.[existing.id];
+              if (override && typeof override === "object" && !Array.isArray(override)) {
+                const overrides = provider.modelOverrides!;
+                const preserved = override as Record<string, unknown>;
+                overrides[existing.id] = {
+                  ...preserved,
+                  ...(contextChanged ? { contextWindow: proposed.contextWindow } : {}),
+                  ...(maxChanged ? { maxTokens: proposed.maxTokens } : {}),
+                };
+              }
+            }
+          }
         } else {
           const entry = catalogModelToEntry(catalogModel, defaults);
-          list.push(entry);
-          byId.set(entry.id, entry);
           added++;
           if (newIds.length < 8) newIds.push(entry.id);
+          if (plannedAdds.length < 20) {
+            plannedAdds.push({ id: entry.id, contextWindow: entry.contextWindow, maxTokens: entry.maxTokens });
+          } else plannedAddsTruncated = true;
+          if (mode === "merge") {
+            list.push(entry);
+            byId.set(entry.id, entry);
+            const override = provider.modelOverrides?.[entry.id];
+            if (override && typeof override === "object" && !Array.isArray(override)) {
+              const overrides = provider.modelOverrides!;
+              overrides[entry.id] = {
+                ...(override as Record<string, unknown>),
+                contextWindow: entry.contextWindow,
+                maxTokens: entry.maxTokens,
+              };
+            }
+          }
         }
       }
-      missing = list.length - added - matched.size;
+      missing = configuredCount - matched.size;
       if (mode === "merge" && (added > 0 || limitsUpdated > 0)) {
         modelsChanged = true;
         saveModelsFile(models);
       }
-      totalConfigured = list.length;
+      totalConfigured = list.length + (mode === "preview" ? added : 0);
     }
 
     return {
@@ -257,6 +313,10 @@ export async function reloadProviderModels(
       catalogCount: discovered.models.length,
       missing,
       newIds,
+      plannedAdds,
+      plannedAddsTruncated,
+      plannedLimitUpdates,
+      plannedLimitUpdatesTruncated,
       added,
       limitsUpdated,
       totalConfigured,
@@ -266,7 +326,7 @@ export async function reloadProviderModels(
   });
 
   if (result.modelsChanged) await refreshRegistry(ctx, providerId);
-  if (mode === "merge") await refreshActiveSessionModel(ctx, pi, providerId);
+  if (result.modelsChanged) await refreshActiveSessionModel(ctx, pi, providerId);
   invalidateModelIndex();
   const { modelsChanged: _changed, ...publicResult } = result;
   return publicResult;

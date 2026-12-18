@@ -101,12 +101,29 @@ async function runReloadProvider(ctx: ScreenContext, providerId: string, pi?: Pi
   try {
     const result = await reloadProviderModels(ctx, pi, providerId, mode);
     if (mode === "preview") {
-      const sample = result.newIds.length ? `\nNew IDs: ${result.newIds.join(", ")}${result.added > result.newIds.length ? ", …" : ""}` : "";
-      notify(ctx, `Preview for ${providerId}: ${result.catalogCount} live, ${result.added} to add, ${result.limitsUpdated} limit updates, ${result.missing} configured but not listed (kept).${sample}\nNothing saved.`);
-      return;
-    }
-    if (mode === "catalog") {
-      notify(ctx, `Cached ${result.catalogCount} models for ${providerId}. Use /set-model to activate one. Configured models unchanged.`);
+      const lines = [
+        `Preview for ${providerId}: ${result.catalogCount} live models, ${result.added} to add, ${result.limitsUpdated} limit updates, ${result.missing} configured models absent upstream (kept).`,
+      ];
+      if (result.plannedAdds.length) {
+        lines.push("Models to add:");
+        for (const model of result.plannedAdds) {
+          lines.push(`  ${model.id} · ctx ${formatTokens(model.contextWindow)} · out ${formatTokens(model.maxTokens)}`);
+        }
+        if (result.plannedAddsTruncated) lines.push(`  … and ${result.added - result.plannedAdds.length} more`);
+      }
+      if (result.plannedLimitUpdates.length) {
+        lines.push("Limits to update:");
+        for (const model of result.plannedLimitUpdates) {
+          const changes = [
+            model.contextWindow && `ctx ${formatTokens(model.contextWindow.from)} → ${formatTokens(model.contextWindow.to)}`,
+            model.maxTokens && `out ${formatTokens(model.maxTokens.from)} → ${formatTokens(model.maxTokens.to)}`,
+          ].filter(Boolean);
+          lines.push(`  ${model.id} · ${changes.join(" · ")}`);
+        }
+        if (result.plannedLimitUpdatesTruncated) lines.push(`  … and ${result.limitsUpdated - result.plannedLimitUpdates.length} more`);
+      }
+      lines.push("Nothing saved.");
+      notify(ctx, lines.join("\n"));
       return;
     }
     if (!result.configuredProvider) {
@@ -724,8 +741,7 @@ async function runProviderDetail(ctx: ScreenContext, pi: PiModelApi, providerId:
           ? `${summary.catalogModels} in catalog · fetched ${formatTimestamp(summary.catalogFetchedAt)}`
           : "fetch live catalog from the endpoint",
       },
-      { label: "Preview reload", value: "preview", description: "compare the live list without saving" },
-      { label: "Refresh catalog only", value: "catalog", description: "search new models without importing them all" },
+      { label: "Preview reload", value: "preview", description: "inspect added IDs and limit changes without saving" },
       {
         label: "Models & context",
         value: "models",
@@ -780,8 +796,8 @@ async function runProviderDetail(ctx: ScreenContext, pi: PiModelApi, providerId:
       }
       continue;
     }
-    if (action === "reload" || action === "preview" || action === "catalog") {
-      await runReloadProvider(ctx, providerId, pi, action === "reload" ? "merge" : action);
+    if (action === "reload" || action === "preview") {
+      await runReloadProvider(ctx, providerId, pi, action === "reload" ? "merge" : "preview");
       continue;
     }
     if (action === "models") {

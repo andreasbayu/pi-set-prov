@@ -15,7 +15,7 @@ class Catalog(BaseHTTPRequestHandler):
         ok = self.headers.get('Authorization') == 'Bearer test-new'
         self.send_response(200 if ok else 401)
         self.end_headers()
-        self.wfile.write(b'{"data":[{"id":"three"},{"id":"four"}]}')
+        self.wfile.write(b'{"data":[{"id":"two","input_token_limit":96000,"max_output_tokens":12000},{"id":"three"},{"id":"four"}]}')
 
     def log_message(self, *args):
         pass
@@ -88,17 +88,21 @@ export default function(pi) {
         assert overrides['one']['cost'] == {'input': 3}
         assert 'rotated' in rpc('prompt', message='/rotate-fixture')[1]
         config = agent / 'models.json'
+        data = json.loads(config.read_text())
+        data['providers']['local-test']['models'][1]['limitSource'] = 'detected'
+        config.write_text(json.dumps(data))
         cache = agent / 'set-prov/catalog.json'
         before = config.read_bytes()
         assert 'Usage:' in rpc('prompt', message='/set-prov local-test reload --typo')[1]
         preview = rpc('prompt', message='/set-prov local-test reload --preview')[1]
-        assert '2 to add' in preview and '2 configured but not listed' in preview
+        assert '2 to add' in preview and '1 configured models absent upstream' in preview
         assert config.read_bytes() == before and not cache.exists()
-        assert 'Cached 2 models' in rpc('prompt', message='/set-prov local-test reload --catalog-only')[1]
-        assert config.read_bytes() == before and cache.exists()
-        assert 'Active model:' in rpc('prompt', message='/set-model local-test/three')[1]
-        assert {m['id'] for m in json.loads(config.read_text())['providers']['local-test']['models']} == {'one', 'two', 'three'}
-        assert '1 added' in rpc('prompt', message='/set-prov local-test reload')[1]
+        assert config.read_bytes() == before and not cache.exists()
+        assert 'Models to add:' in preview and 'three · ctx 64k · out 8k' in preview
+        assert 'four · ctx 64k · out 8k' in preview
+        assert 'Limits to update:' in preview and 'two · ctx 64k → 96k · out 8k → 12k' in preview
+        assert '2 added, 1 limits updated' in rpc('prompt', message='/set-prov local-test reload')[1]
+        assert {m['id'] for m in json.loads(config.read_text())['providers']['local-test']['models']} == {'one', 'two', 'three', 'four'}
         assert 'Switch to another provider' in rpc('prompt', message='/set-prov local-test delete --yes')[1]
     finally:
         proc.terminate()

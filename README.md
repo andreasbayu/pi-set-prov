@@ -41,15 +41,14 @@ The first command edits **only the active model**. The second sets provider defa
 | `/set-prov add` | Enter a provider ID, base URL, API type and credentials. |
 | `/set-prov <id> edit` | Edit the connection, replace the configured key or remove it explicitly. |
 | `/set-prov <id> reload` | Fetch the live model catalog. Add new IDs and update non-manual limits without pruning missing IDs. |
-| `/set-prov <id> reload --preview` | Compare the live catalog to configured entries without saving. Shows additions, limit updates, and how many configured IDs are absent upstream but would be kept. |
-| `/set-prov <id> reload --catalog-only` | Cache the live list for `/set-model` without adding entries to `models.json` or changing limits. |
+| `/set-prov <id> reload --preview` | Compare the live catalog to configured entries without saving. Shows model IDs and limits to add, limit changes, and configured IDs absent upstream that will be kept. |
 | `/set-prov <id> active` | Switch to a model from this provider. |
 | `/set-prov <id> models` | Browse, edit, add or remove configured model entries. |
 | `/set-prov <id> delete` | Confirm deletion in the TUI; RPC requires `--yes`. Switch away from the active provider before deleting it. |
 
-For large providers, use `reload --catalog-only`, then select the models you need with `/set-model`. A catalog-only model is registered on selection. This does not remove previously imported models. Both reload options are also available in the provider detail menu.
+For large or frequently changing catalogs, use `reload --preview` before a merge. The preview shows up to 20 IDs and their proposed limits for new models, up to 20 limit changes with old and new values, plus total counts and up to eight sample IDs. Larger change lists are summarized. It does not write either catalog or model configuration. The TUI offers the same preview from provider details.
 
-Provider IDs, actions and reload flags support tab completion. Outside the TUI, add a provider with `/set-prov add <id> <baseUrl> [api] [apiKey] [name]`. Prefer an environment reference (such as `$GATEWAY_KEY`) to typing a secret into command history.
+Provider IDs, actions and the `--preview` reload flag support tab completion. Outside the TUI, add a provider with `/set-prov add <id> <baseUrl> [api] [apiKey] [name]`. Prefer an environment reference (such as `$GATEWAY_KEY`) to typing a secret into command history.
 
 ## What changes live
 
